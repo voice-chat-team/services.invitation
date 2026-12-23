@@ -525,6 +525,8 @@ export const InvitationScalarFieldEnum = {
   guildId: 'guildId',
   status: 'status',
   invitedRole: 'invitedRole',
+  acceptanceId: 'acceptanceId',
+  responseNextAttemptAt: 'responseNextAttemptAt',
   expiresAt: 'expiresAt',
   createdAt: 'createdAt',
   updatedAt: 'updatedAt'

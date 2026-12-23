@@ -24,10 +24,14 @@ model Invitation {
   status InvitationStatus @default(PENDING)
   invitedRole Int @map("invited_role")
 
+  acceptanceId          String?   @map("acceptance_id")
+  responseNextAttemptAt DateTime? @map("response_next_attempt_at")
+
   expiresAt DateTime @map("expires_at")
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
+  @@index([responseNextAttemptAt])
   @@map("invitations")
 }
 

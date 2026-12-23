@@ -42,6 +42,8 @@ export type InvitationMinAggregateOutputType = {
   guildId: string | null
   status: $Enums.InvitationStatus | null
   invitedRole: number | null
+  acceptanceId: string | null
+  responseNextAttemptAt: Date | null
   expiresAt: Date | null
   createdAt: Date | null
   updatedAt: Date | null
@@ -55,6 +57,8 @@ export type InvitationMaxAggregateOutputType = {
   guildId: string | null
   status: $Enums.InvitationStatus | null
   invitedRole: number | null
+  acceptanceId: string | null
+  responseNextAttemptAt: Date | null
   expiresAt: Date | null
   createdAt: Date | null
   updatedAt: Date | null
@@ -68,6 +72,8 @@ export type InvitationCountAggregateOutputType = {
   guildId: number
   status: number
   invitedRole: number
+  acceptanceId: number
+  responseNextAttemptAt: number
   expiresAt: number
   createdAt: number
   updatedAt: number
@@ -91,6 +97,8 @@ export type InvitationMinAggregateInputType = {
   guildId?: true
   status?: true
   invitedRole?: true
+  acceptanceId?: true
+  responseNextAttemptAt?: true
   expiresAt?: true
   createdAt?: true
   updatedAt?: true
@@ -104,6 +112,8 @@ export type InvitationMaxAggregateInputType = {
   guildId?: true
   status?: true
   invitedRole?: true
+  acceptanceId?: true
+  responseNextAttemptAt?: true
   expiresAt?: true
   createdAt?: true
   updatedAt?: true
@@ -117,6 +127,8 @@ export type InvitationCountAggregateInputType = {
   guildId?: true
   status?: true
   invitedRole?: true
+  acceptanceId?: true
+  responseNextAttemptAt?: true
   expiresAt?: true
   createdAt?: true
   updatedAt?: true
@@ -217,6 +229,8 @@ export type InvitationGroupByOutputType = {
   guildId: string
   status: $Enums.InvitationStatus
   invitedRole: number
+  acceptanceId: string | null
+  responseNextAttemptAt: Date | null
   expiresAt: Date
   createdAt: Date
   updatedAt: Date
@@ -253,6 +267,8 @@ export type InvitationWhereInput = {
   guildId?: Prisma.StringFilter<"Invitation"> | string
   status?: Prisma.EnumInvitationStatusFilter<"Invitation"> | $Enums.InvitationStatus
   invitedRole?: Prisma.IntFilter<"Invitation"> | number
+  acceptanceId?: Prisma.StringNullableFilter<"Invitation"> | string | null
+  responseNextAttemptAt?: Prisma.DateTimeNullableFilter<"Invitation"> | Date | string | null
   expiresAt?: Prisma.DateTimeFilter<"Invitation"> | Date | string
   createdAt?: Prisma.DateTimeFilter<"Invitation"> | Date | string
   updatedAt?: Prisma.DateTimeFilter<"Invitation"> | Date | string
@@ -266,6 +282,8 @@ export type InvitationOrderByWithRelationInput = {
   guildId?: Prisma.SortOrder
   status?: Prisma.SortOrder
   invitedRole?: Prisma.SortOrder
+  acceptanceId?: Prisma.SortOrderInput | Prisma.SortOrder
+  responseNextAttemptAt?: Prisma.SortOrderInput | Prisma.SortOrder
   expiresAt?: Prisma.SortOrder
   createdAt?: Prisma.SortOrder
   updatedAt?: Prisma.SortOrder
@@ -282,6 +300,8 @@ export type InvitationWhereUniqueInput = Prisma.AtLeast<{
   guildId?: Prisma.StringFilter<"Invitation"> | string
   status?: Prisma.EnumInvitationStatusFilter<"Invitation"> | $Enums.InvitationStatus
   invitedRole?: Prisma.IntFilter<"Invitation"> | number
+  acceptanceId?: Prisma.StringNullableFilter<"Invitation"> | string | null
+  responseNextAttemptAt?: Prisma.DateTimeNullableFilter<"Invitation"> | Date | string | null
   expiresAt?: Prisma.DateTimeFilter<"Invitation"> | Date | string
   createdAt?: Prisma.DateTimeFilter<"Invitation"> | Date | string
   updatedAt?: Prisma.DateTimeFilter<"Invitation"> | Date | string
@@ -295,6 +315,8 @@ export type InvitationOrderByWithAggregationInput = {
   guildId?: Prisma.SortOrder
   status?: Prisma.SortOrder
   invitedRole?: Prisma.SortOrder
+  acceptanceId?: Prisma.SortOrderInput | Prisma.SortOrder
+  responseNextAttemptAt?: Prisma.SortOrderInput | Prisma.SortOrder
   expiresAt?: Prisma.SortOrder
   createdAt?: Prisma.SortOrder
   updatedAt?: Prisma.SortOrder
@@ -316,6 +338,8 @@ export type InvitationScalarWhereWithAggregatesInput = {
   guildId?: Prisma.StringWithAggregatesFilter<"Invitation"> | string
   status?: Prisma.EnumInvitationStatusWithAggregatesFilter<"Invitation"> | $Enums.InvitationStatus
   invitedRole?: Prisma.IntWithAggregatesFilter<"Invitation"> | number
+  acceptanceId?: Prisma.StringNullableWithAggregatesFilter<"Invitation"> | string | null
+  responseNextAttemptAt?: Prisma.DateTimeNullableWithAggregatesFilter<"Invitation"> | Date | string | null
   expiresAt?: Prisma.DateTimeWithAggregatesFilter<"Invitation"> | Date | string
   createdAt?: Prisma.DateTimeWithAggregatesFilter<"Invitation"> | Date | string
   updatedAt?: Prisma.DateTimeWithAggregatesFilter<"Invitation"> | Date | string
@@ -329,6 +353,8 @@ export type InvitationCreateInput = {
   guildId: string
   status?: $Enums.InvitationStatus
   invitedRole: number
+  acceptanceId?: string | null
+  responseNextAttemptAt?: Date | string | null
   expiresAt: Date | string
   createdAt?: Date | string
   updatedAt?: Date | string
@@ -342,6 +368,8 @@ export type InvitationUncheckedCreateInput = {
   guildId: string
   status?: $Enums.InvitationStatus
   invitedRole: number
+  acceptanceId?: string | null
+  responseNextAttemptAt?: Date | string | null
   expiresAt: Date | string
   createdAt?: Date | string
   updatedAt?: Date | string
@@ -355,6 +383,8 @@ export type InvitationUpdateInput = {
   guildId?: Prisma.StringFieldUpdateOperationsInput | string
   status?: Prisma.EnumInvitationStatusFieldUpdateOperationsInput | $Enums.InvitationStatus
   invitedRole?: Prisma.IntFieldUpdateOperationsInput | number
+  acceptanceId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  responseNextAttemptAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   expiresAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
@@ -368,6 +398,8 @@ export type InvitationUncheckedUpdateInput = {
   guildId?: Prisma.StringFieldUpdateOperationsInput | string
   status?: Prisma.EnumInvitationStatusFieldUpdateOperationsInput | $Enums.InvitationStatus
   invitedRole?: Prisma.IntFieldUpdateOperationsInput | number
+  acceptanceId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  responseNextAttemptAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   expiresAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
@@ -381,6 +413,8 @@ export type InvitationCreateManyInput = {
   guildId: string
   status?: $Enums.InvitationStatus
   invitedRole: number
+  acceptanceId?: string | null
+  responseNextAttemptAt?: Date | string | null
   expiresAt: Date | string
   createdAt?: Date | string
   updatedAt?: Date | string
@@ -394,6 +428,8 @@ export type InvitationUpdateManyMutationInput = {
   guildId?: Prisma.StringFieldUpdateOperationsInput | string
   status?: Prisma.EnumInvitationStatusFieldUpdateOperationsInput | $Enums.InvitationStatus
   invitedRole?: Prisma.IntFieldUpdateOperationsInput | number
+  acceptanceId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  responseNextAttemptAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   expiresAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
@@ -407,6 +443,8 @@ export type InvitationUncheckedUpdateManyInput = {
   guildId?: Prisma.StringFieldUpdateOperationsInput | string
   status?: Prisma.EnumInvitationStatusFieldUpdateOperationsInput | $Enums.InvitationStatus
   invitedRole?: Prisma.IntFieldUpdateOperationsInput | number
+  acceptanceId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  responseNextAttemptAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   expiresAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
@@ -420,6 +458,8 @@ export type InvitationCountOrderByAggregateInput = {
   guildId?: Prisma.SortOrder
   status?: Prisma.SortOrder
   invitedRole?: Prisma.SortOrder
+  acceptanceId?: Prisma.SortOrder
+  responseNextAttemptAt?: Prisma.SortOrder
   expiresAt?: Prisma.SortOrder
   createdAt?: Prisma.SortOrder
   updatedAt?: Prisma.SortOrder
@@ -437,6 +477,8 @@ export type InvitationMaxOrderByAggregateInput = {
   guildId?: Prisma.SortOrder
   status?: Prisma.SortOrder
   invitedRole?: Prisma.SortOrder
+  acceptanceId?: Prisma.SortOrder
+  responseNextAttemptAt?: Prisma.SortOrder
   expiresAt?: Prisma.SortOrder
   createdAt?: Prisma.SortOrder
   updatedAt?: Prisma.SortOrder
@@ -450,6 +492,8 @@ export type InvitationMinOrderByAggregateInput = {
   guildId?: Prisma.SortOrder
   status?: Prisma.SortOrder
   invitedRole?: Prisma.SortOrder
+  acceptanceId?: Prisma.SortOrder
+  responseNextAttemptAt?: Prisma.SortOrder
   expiresAt?: Prisma.SortOrder
   createdAt?: Prisma.SortOrder
   updatedAt?: Prisma.SortOrder
@@ -479,6 +523,10 @@ export type IntFieldUpdateOperationsInput = {
   divide?: number
 }
 
+export type NullableDateTimeFieldUpdateOperationsInput = {
+  set?: Date | string | null
+}
+
 export type DateTimeFieldUpdateOperationsInput = {
   set?: Date | string
 }
@@ -493,6 +541,8 @@ export type InvitationSelect<ExtArgs extends runtime.Types.Extensions.InternalAr
   guildId?: boolean
   status?: boolean
   invitedRole?: boolean
+  acceptanceId?: boolean
+  responseNextAttemptAt?: boolean
   expiresAt?: boolean
   createdAt?: boolean
   updatedAt?: boolean
@@ -506,6 +556,8 @@ export type InvitationSelectCreateManyAndReturn<ExtArgs extends runtime.Types.Ex
   guildId?: boolean
   status?: boolean
   invitedRole?: boolean
+  acceptanceId?: boolean
+  responseNextAttemptAt?: boolean
   expiresAt?: boolean
   createdAt?: boolean
   updatedAt?: boolean
@@ -519,6 +571,8 @@ export type InvitationSelectUpdateManyAndReturn<ExtArgs extends runtime.Types.Ex
   guildId?: boolean
   status?: boolean
   invitedRole?: boolean
+  acceptanceId?: boolean
+  responseNextAttemptAt?: boolean
   expiresAt?: boolean
   createdAt?: boolean
   updatedAt?: boolean
@@ -532,12 +586,14 @@ export type InvitationSelectScalar = {
   guildId?: boolean
   status?: boolean
   invitedRole?: boolean
+  acceptanceId?: boolean
+  responseNextAttemptAt?: boolean
   expiresAt?: boolean
   createdAt?: boolean
   updatedAt?: boolean
 }
 
-export type InvitationOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "senderId" | "receiverId" | "notificationId" | "guildId" | "status" | "invitedRole" | "expiresAt" | "createdAt" | "updatedAt", ExtArgs["result"]["invitation"]>
+export type InvitationOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "senderId" | "receiverId" | "notificationId" | "guildId" | "status" | "invitedRole" | "acceptanceId" | "responseNextAttemptAt" | "expiresAt" | "createdAt" | "updatedAt", ExtArgs["result"]["invitation"]>
 
 export type $InvitationPayload<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
   name: "Invitation"
@@ -550,6 +606,8 @@ export type $InvitationPayload<ExtArgs extends runtime.Types.Extensions.Internal
     guildId: string
     status: $Enums.InvitationStatus
     invitedRole: number
+    acceptanceId: string | null
+    responseNextAttemptAt: Date | null
     expiresAt: Date
     createdAt: Date
     updatedAt: Date
@@ -983,6 +1041,8 @@ export interface InvitationFieldRefs {
   readonly guildId: Prisma.FieldRef<"Invitation", 'String'>
   readonly status: Prisma.FieldRef<"Invitation", 'InvitationStatus'>
   readonly invitedRole: Prisma.FieldRef<"Invitation", 'Int'>
+  readonly acceptanceId: Prisma.FieldRef<"Invitation", 'String'>
+  readonly responseNextAttemptAt: Prisma.FieldRef<"Invitation", 'DateTime'>
   readonly expiresAt: Prisma.FieldRef<"Invitation", 'DateTime'>
   readonly createdAt: Prisma.FieldRef<"Invitation", 'DateTime'>
   readonly updatedAt: Prisma.FieldRef<"Invitation", 'DateTime'>
