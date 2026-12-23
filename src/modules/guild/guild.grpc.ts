@@ -17,6 +17,6 @@ export class GuildClientGrpc extends DeadlineGrpcClient<GuildServiceClient> {
   joinFromInvitation(request: JoinUserToGuildRequest, acceptanceId: string) {
     const metadata = new Metadata();
     metadata.set('invitation-acceptance-id', acceptanceId);
-    return this.callWithDeadline('joinUserToGuild', request, metadata);
+    return this.call('joinUserToGuild', request, metadata);
   }
 }

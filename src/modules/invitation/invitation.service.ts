@@ -1,32 +1,36 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { randomUUID } from 'node:crypto';
-import type {
-  AcceptInvitationRequest,
-  GetInvitationsRequest,
-  CreateInvitationRequest,
-  Invitation,
-} from '@voice-chat/contracts/gen/ts/invitation';
-import type { GetMemberByIdResponse } from '@voice-chat/contracts/gen/ts/guilds';
-import { GRPC_INVITATION_STATUS } from '../../shared/mapper/invitation-status.map';
-import { InvitationStatus } from 'prisma/generated/enums';
-import { Prisma } from 'prisma/generated/client';
-import { GuildClientGrpc } from '../guild/guild.grpc';
 import { RpcException } from '@nestjs/microservices';
 import { assertGuildPermission, RpcStatus } from '@voice-chat/common';
-import { PrismaService } from 'src/infrastructure/prisma/prisma.service';
-import { UserClientGrpc } from '../user/user.grpc';
+import { Permission } from '@voice-chat/contracts';
+import type {
+  AcceptInvitationRequest,
+  CreateInvitationRequest,
+  GetInvitationsRequest,
+  Invitation,
+} from '@voice-chat/contracts/gen/ts/invitation';
+import { randomUUID } from 'node:crypto';
+import { InvitationStatus } from 'prisma/generated/enums';
 import type { InvitationModel } from 'prisma/generated/models';
-import { NotificationClientGrpc } from '../notification/notification.grpc';
-import { NotificationType, Permission } from '@voice-chat/contracts';
+import { PrismaService } from 'src/infrastructure/prisma/prisma.service';
+import { GuildClientGrpc } from '../guild/guild.grpc';
+import { UserClientGrpc } from '../user/user.grpc';
+import { EXPIRED_INVITATION_MESSAGE, mapInvitation } from './invitation.mapper';
+import { InvitationNotificationService } from './invitation-notification.service';
 import { getRpcError, toRpcException } from './invitation-rpc-error';
 
-type InvitationResponseStatus =
+type ResponseStatus =
   typeof InvitationStatus.ACCEPTED | typeof InvitationStatus.DECLINED;
 
-const EXPIRED_INVITATION_MESSAGE =
-  'Срок приглашения истёк. Запросите новое приглашение.';
-const RESPONSE_LEASE_MS = 30_000;
-const RESPONSE_BATCH_SIZE = 10;
+type AcceptanceClaim = {
+  id: string;
+  guildId: string;
+  userId: string;
+  acceptanceId: string;
+  responseNextAttemptAt: Date;
+};
+
+const INVITATION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const ACCEPTANCE_LEASE_MS = 30_000;
 
 @Injectable()
 export class InvitationService {
@@ -35,40 +39,76 @@ export class InvitationService {
   constructor(
     private readonly userClient: UserClientGrpc,
     private readonly guildClient: GuildClientGrpc,
-    private readonly notificationClient: NotificationClientGrpc,
+    private readonly notifications: InvitationNotificationService,
     private readonly prisma: PrismaService,
   ) {}
 
   async createInvitation(
     request: CreateInvitationRequest,
   ): Promise<Invitation> {
-    const receiverId = await this._resolveReceiverId(request);
-    await this._assertReceiverNotMember(request.guildId, receiverId);
-    const guild = await this._getGuildForInvitation(request);
-
+    let invitationId: string | undefined;
     try {
-      const invitation = await this._createPendingInvitation({
-        receiverId,
-        senderId: request.senderId,
-        guildId: request.guildId,
-        status: InvitationStatus.PENDING,
-        invitedRole: request.invitedRole,
-        expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+      const { guildId, senderId, invitedRole } = request;
+      const receiverId = await this.resolveReceiverId(request);
+      const { memberInfo } = await this.guildClient.call('getMemberById', {
+        guildId,
+        userId: senderId,
       });
+      assertGuildPermission(
+        memberInfo,
+        Permission.INVITE_MEMBERS,
+        'У вас нет права приглашать участников на этот сервер',
+      );
+      await this.assertReceiverNotMember(guildId, receiverId);
 
-      try {
-        return await this._sendInvitationNotification(invitation, guild.name);
-      } catch (error: unknown) {
-        await this.prisma.invitation.deleteMany({
-          where: {
-            id: invitation.id,
-            status: InvitationStatus.PENDING,
-            acceptanceId: null,
-          },
+      const { guild } = await this.guildClient.call('getGuildById', {
+        guildId,
+      });
+      if (!guild) {
+        throw new RpcException({
+          code: RpcStatus.NOT_FOUND,
+          details: 'Такой сервер не существует',
         });
-        throw error;
       }
-    } catch (error: unknown) {
+
+      const invitation = await this.createPendingInvitation({
+        guildId,
+        receiverId,
+        senderId,
+        invitedRole,
+      });
+      invitationId = invitation.id;
+      const profiles = await this.userClient.getProfiles([
+        senderId,
+        receiverId,
+      ]);
+      const payload = mapInvitation(invitation, profiles);
+      const notificationId = await this.notifications.sendInvitation(
+        payload,
+        guild.name,
+      );
+      await this.prisma.invitation.update({
+        where: { id: invitation.id },
+        data: { notificationId },
+      });
+      return payload;
+    } catch (error) {
+      if (invitationId) {
+        await this.prisma.invitation
+          .deleteMany({
+            where: {
+              id: invitationId,
+              status: InvitationStatus.PENDING,
+              acceptanceId: null,
+            },
+          })
+          .catch((cleanupError: unknown) =>
+            this.logger.error(
+              'Не удалось удалить неотправленное приглашение',
+              cleanupError,
+            ),
+          );
+      }
       throw toRpcException(error, {
         code: RpcStatus.INVALID_ARGUMENT,
         details: 'Не удалось отправить приглашение',
@@ -80,46 +120,28 @@ export class InvitationService {
     request: GetInvitationsRequest,
   ): Promise<Invitation[]> {
     const { guildId, receiverId, senderId } = request;
-
     const invitations = await this.prisma.invitation.findMany({
-      where: {
-        guildId,
-        receiverId,
-        senderId,
-      },
+      where: { guildId, receiverId, senderId },
     });
+    if (invitations.length === 0) return [];
 
-    return this._enrichInvitationsWithUsers(invitations);
+    const profiles = await this.userClient.getProfiles(
+      invitations.flatMap((invitation) => [
+        invitation.receiverId,
+        invitation.senderId,
+      ]),
+    );
+    return invitations.map((invitation) => mapInvitation(invitation, profiles));
   }
 
   async respondToInvitation(
     request: AcceptInvitationRequest,
-    newStatus: InvitationResponseStatus,
+    status: ResponseStatus,
   ) {
     try {
-      const invitation = await this._saveResponse(request, newStatus);
-      if (invitation.status === newStatus) return;
-
-      const [claimed] = await this._claimResponse({
-        id: invitation.id,
-        acceptanceId: invitation.acceptanceId,
-      });
-      if (claimed) {
-        await this._completeAcceptance(claimed);
-        return;
-      }
-
-      const current = await this.prisma.invitation.findUniqueOrThrow({
-        where: { id: invitation.id },
-        select: { status: true },
-      });
-      if (current.status !== InvitationStatus.ACCEPTED) {
-        throw new RpcException({
-          code: RpcStatus.UNAVAILABLE,
-          details: 'Принятие приглашения ещё обрабатывается',
-        });
-      }
-    } catch (error: unknown) {
+      const claim = await this.saveResponse(request, status);
+      if (claim) await this.joinGuild(claim);
+    } catch (error) {
       throw toRpcException(error, {
         code: RpcStatus.INTERNAL,
         details: 'Ошибка при обновлении статуса приглашения',
@@ -127,172 +149,7 @@ export class InvitationService {
     }
   }
 
-  private _saveResponse(
-    request: AcceptInvitationRequest,
-    newStatus: InvitationResponseStatus,
-  ) {
-    return this.prisma.$transaction(async (tx) => {
-      const invitation = await this._findInvitationForUpdate(tx, request);
-      if (!invitation) {
-        throw new RpcException({
-          code: RpcStatus.NOT_FOUND,
-          details: 'Приглашение не найдено',
-        });
-      }
-      if (this._isExpired(invitation)) {
-        throw new RpcException({
-          code: RpcStatus.FAILED_PRECONDITION,
-          details: EXPIRED_INVITATION_MESSAGE,
-        });
-      }
-      if (invitation.status === newStatus) return invitation;
-      if (
-        invitation.status !== InvitationStatus.PENDING ||
-        (invitation.acceptanceId && newStatus === InvitationStatus.DECLINED)
-      ) {
-        throw new RpcException({
-          code: RpcStatus.FAILED_PRECONDITION,
-          details: 'Решение по приглашению уже принято',
-        });
-      }
-      if (invitation.acceptanceId) return invitation;
-
-      const data =
-        newStatus === InvitationStatus.ACCEPTED
-          ? { acceptanceId: randomUUID() }
-          : { status: InvitationStatus.DECLINED };
-      return tx.invitation.update({
-        where: { id: invitation.id },
-        data: { ...data, responseNextAttemptAt: new Date() },
-      });
-    });
-  }
-
-  async processPendingResponses() {
-    const ready = await this.prisma.invitation.findMany({
-      where: { responseNextAttemptAt: { lte: new Date() } },
-      select: { id: true },
-      orderBy: { responseNextAttemptAt: 'asc' },
-      take: RESPONSE_BATCH_SIZE,
-    });
-
-    await Promise.all(
-      ready.map(async ({ id }) => {
-        try {
-          const [invitation] = await this._claimResponse({ id });
-          if (!invitation) return;
-          if (invitation.acceptanceId) {
-            await this._completeAcceptance(invitation);
-          } else {
-            await this._updateInvitationNotification(invitation);
-            await this._updateClaimedResponse(invitation, {
-              responseNextAttemptAt: null,
-            });
-          }
-        } catch (error) {
-          this.logger.warn(
-            `Не удалось завершить обработку приглашения ${id}`,
-            error,
-          );
-        }
-      }),
-    );
-  }
-
-  private _claimResponse(
-    where: Pick<Prisma.InvitationWhereInput, 'id' | 'acceptanceId'>,
-  ) {
-    const now = new Date();
-    return this.prisma.invitation.updateManyAndReturn({
-      where: { ...where, responseNextAttemptAt: { lte: now } },
-      data: {
-        responseNextAttemptAt: new Date(now.getTime() + RESPONSE_LEASE_MS),
-      },
-    });
-  }
-
-  private async _completeAcceptance(invitation: InvitationModel) {
-    const { acceptanceId, guildId, receiverId } = invitation;
-    if (!acceptanceId) throw new Error('Missing invitation acceptance id');
-
-    try {
-      await this.guildClient.joinFromInvitation(
-        { guildId, userId: receiverId },
-        acceptanceId,
-      );
-    } catch (error) {
-      const code = getRpcError(error)?.code;
-      if (
-        code === RpcStatus.NOT_FOUND ||
-        code === RpcStatus.PERMISSION_DENIED
-      ) {
-        // Сервис гильдий сохраняет окончательный отказ для этого acceptanceId.
-        await this._updateClaimedResponse(invitation, {
-          acceptanceId: null,
-          responseNextAttemptAt: null,
-        });
-      }
-      throw error;
-    }
-
-    await this._updateClaimedResponse(invitation, {
-      status: InvitationStatus.ACCEPTED,
-      acceptanceId: null,
-      responseNextAttemptAt: new Date(),
-    });
-  }
-
-  private async _updateClaimedResponse(
-    invitation: InvitationModel,
-    data: Prisma.InvitationUpdateManyMutationInput,
-  ) {
-    const { count } = await this.prisma.invitation.updateMany({
-      where: {
-        id: invitation.id,
-        responseNextAttemptAt: invitation.responseNextAttemptAt,
-      },
-      data,
-    });
-    if (count === 0) {
-      throw new RpcException({
-        code: RpcStatus.UNAVAILABLE,
-        details: 'Ответ на приглашение обрабатывается повторно',
-      });
-    }
-  }
-
-  async expireInvitations(cursor?: string): Promise<string | undefined> {
-    const batchSize = 100;
-
-    return this.prisma.$transaction(
-      async (tx) => {
-        const invitations = await tx.$queryRaw<InvitationModel[]>`
-          SELECT id,
-            sender_id AS "senderId", receiver_id AS "receiverId",
-            notification_id AS "notificationId", guild_id AS "guildId",
-            status, invited_role AS "invitedRole", expires_at AS "expiresAt",
-            acceptance_id AS "acceptanceId",
-            response_next_attempt_at AS "responseNextAttemptAt",
-            created_at AS "createdAt", updated_at AS "updatedAt"
-          FROM invitations
-          WHERE status = 'PENDING' AND acceptance_id IS NULL AND expires_at <= ${new Date()}
-            AND id > ${cursor ?? ''}
-          ORDER BY id
-          LIMIT ${batchSize}
-          FOR UPDATE SKIP LOCKED
-        `;
-
-        await this._expireInvitationBatch(tx, invitations);
-
-        return invitations.length === batchSize
-          ? invitations[invitations.length - 1].id
-          : undefined;
-      },
-      { timeout: 15_000 },
-    );
-  }
-
-  private async _resolveReceiverId(request: CreateInvitationRequest) {
+  private async resolveReceiverId(request: CreateInvitationRequest) {
     const { receiverId, receiverUsername, senderId } = request;
     if (!receiverId && !receiverUsername) {
       throw new RpcException({
@@ -320,22 +177,14 @@ export class InvitationService {
     return user.id;
   }
 
-  private async _assertReceiverNotMember(guildId: string, receiverId: string) {
-    let member: GetMemberByIdResponse;
-    try {
-      member = await this.guildClient.call('getMemberById', {
-        guildId,
-        userId: receiverId,
+  private async assertReceiverNotMember(guildId: string, userId: string) {
+    const member = await this.guildClient
+      .call('getMemberById', { guildId, userId })
+      .catch((error: unknown) => {
+        if (getRpcError(error)?.code === RpcStatus.NOT_FOUND) return undefined;
+        throw error;
       });
-    } catch (error: unknown) {
-      if (getRpcError(error)?.code === RpcStatus.NOT_FOUND) return;
-      throw toRpcException(error, {
-        code: RpcStatus.INTERNAL,
-        details: 'Не удалось проверить участие пользователя в сервере',
-      });
-    }
-
-    if (member.memberInfo) {
+    if (member?.memberInfo) {
       throw new RpcException({
         code: RpcStatus.NOT_FOUND,
         details: 'Пользователь уже является участником сервера',
@@ -343,254 +192,189 @@ export class InvitationService {
     }
   }
 
-  private async _getGuildForInvitation(request: CreateInvitationRequest) {
-    const senderMember = await this.guildClient.call('getMemberById', {
-      userId: request.senderId,
-      guildId: request.guildId,
-    });
-    assertGuildPermission(
-      senderMember.memberInfo,
-      Permission.INVITE_MEMBERS,
-      'У вас нет права приглашать участников на этот сервер',
+  private createPendingInvitation(
+    data: Pick<
+      InvitationModel,
+      'guildId' | 'receiverId' | 'senderId' | 'invitedRole'
+    >,
+  ) {
+    const { guildId, receiverId } = data;
+    const lockKey = JSON.stringify([guildId, receiverId]);
+    return this.prisma.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`;
+        const now = new Date();
+        const existing = await tx.invitation.findFirst({
+          where: {
+            guildId,
+            receiverId,
+            status: InvitationStatus.PENDING,
+            OR: [
+              { expiresAt: { gt: now } },
+              { responseNextAttemptAt: { gt: now } },
+            ],
+          },
+          select: { id: true },
+        });
+        if (existing) {
+          throw new RpcException({
+            code: RpcStatus.ALREADY_EXISTS,
+            details:
+              'Пользователю уже отправлено действующее приглашение на этот сервер',
+          });
+        }
+        return tx.invitation.create({
+          data: {
+            ...data,
+            expiresAt: new Date(now.getTime() + INVITATION_TTL_MS),
+          },
+        });
+      },
+      { isolationLevel: 'ReadCommitted' },
     );
-
-    const { guild } = await this.guildClient.call('getGuildById', {
-      guildId: request.guildId,
-    });
-    if (!guild) {
-      throw new RpcException({
-        code: RpcStatus.NOT_FOUND,
-        details: 'Такой сервер не существует',
-      });
-    }
-    return guild;
   }
 
-  private async _sendInvitationNotification(
-    invitation: InvitationModel,
-    guildName: string,
-  ): Promise<Invitation> {
-    const [payload] = await this._enrichInvitationsWithUsers([invitation]);
-    const { notification } = await this.notificationClient.call(
-      'sendNotification',
-      {
-        channel: `personal:#${invitation.receiverId}:notifications`,
-        receiverId: invitation.receiverId,
-        senderId: invitation.senderId,
-        notificationType: NotificationType.NEW_INVITE_TO_GUILD,
-        notificationPayload: JSON.stringify({
-          message: `Пользователь ${payload.senderInfo?.username} приглашает вас вступить на сервер - ${guildName}`,
-          payload,
-        }),
-      },
-    );
-    await this.prisma.$transaction(async (tx) => {
-      const current = await tx.invitation.update({
-        where: { id: invitation.id },
-        data: { notificationId: notification?.id },
-      });
-      // Получатель мог ответить до того, как сохранился ID уведомления.
-      if (
-        notification?.id &&
-        (current.status === InvitationStatus.ACCEPTED ||
-          current.status === InvitationStatus.DECLINED)
-      ) {
-        await tx.invitation.update({
-          where: { id: invitation.id },
-          data: { responseNextAttemptAt: new Date() },
+  private saveResponse(
+    { invitationId, userId }: AcceptInvitationRequest,
+    status: ResponseStatus,
+  ): Promise<AcceptanceClaim | undefined> {
+    return this.prisma.$transaction(async (tx) => {
+      const [invitation] = await tx.$queryRaw<
+        Pick<
+          InvitationModel,
+          | 'guildId'
+          | 'status'
+          | 'expiresAt'
+          | 'acceptanceId'
+          | 'responseNextAttemptAt'
+        >[]
+      >`
+        SELECT guild_id AS "guildId", status, expires_at AS "expiresAt",
+          acceptance_id AS "acceptanceId", response_next_attempt_at AS "responseNextAttemptAt"
+        FROM invitations
+        WHERE id = ${invitationId} AND receiver_id = ${userId}
+        FOR UPDATE
+      `;
+      if (!invitation) {
+        throw new RpcException({
+          code: RpcStatus.NOT_FOUND,
+          details: 'Приглашение не найдено',
         });
       }
-    });
-    return payload;
-  }
+      if (invitation.status === status) return;
 
-  private _isExpired(invitation: InvitationModel): boolean {
-    return (
-      invitation.status === InvitationStatus.EXPIRED ||
-      (invitation.status === InvitationStatus.PENDING &&
-        invitation.acceptanceId === null &&
-        invitation.expiresAt.getTime() <= Date.now())
-    );
-  }
+      const now = new Date();
+      if (
+        invitation.status === InvitationStatus.EXPIRED ||
+        (invitation.status === InvitationStatus.PENDING &&
+          invitation.expiresAt <= now)
+      ) {
+        throw new RpcException({
+          code: RpcStatus.FAILED_PRECONDITION,
+          details: EXPIRED_INVITATION_MESSAGE,
+        });
+      }
+      if (invitation.status !== InvitationStatus.PENDING) {
+        throw new RpcException({
+          code: RpcStatus.FAILED_PRECONDITION,
+          details: 'Решение по приглашению уже принято',
+        });
+      }
+      if (status === InvitationStatus.DECLINED) {
+        if (invitation.acceptanceId) {
+          throw new RpcException({
+            code: RpcStatus.FAILED_PRECONDITION,
+            details: 'Принятие приглашения уже начато',
+          });
+        }
+        await tx.invitation.update({
+          where: { id: invitationId },
+          data: { status, responseNextAttemptAt: now },
+        });
+        return;
+      }
 
-  private _buildExpiredNotifications(invitations: readonly InvitationModel[]) {
-    return invitations.flatMap((invitation) => {
-      if (!invitation.notificationId) return [];
-
-      return [
-        {
-          notificationId: invitation.notificationId,
-          notificationPayload: JSON.stringify({
-            message: EXPIRED_INVITATION_MESSAGE,
-            payload: this._mapInvitation({
-              ...invitation,
-              status: InvitationStatus.EXPIRED,
-            }),
-          }),
-        },
-      ];
-    });
-  }
-
-  private async _findInvitationForUpdate(
-    tx: Prisma.TransactionClient,
-    request: AcceptInvitationRequest,
-  ) {
-    await tx.$queryRaw<Array<{ id: string }>>`
-      SELECT id FROM invitations
-      WHERE id = ${request.invitationId} AND receiver_id = ${request.userId}
-      FOR UPDATE
-    `;
-
-    return tx.invitation.findUnique({
-      where: { id: request.invitationId, receiverId: request.userId },
-    });
-  }
-
-  private async _expireInvitationBatch(
-    tx: Prisma.TransactionClient,
-    invitations: readonly InvitationModel[],
-  ) {
-    if (invitations.length === 0) return;
-
-    const notifications = this._buildExpiredNotifications(invitations);
-
-    if (notifications.length > 0) {
-      const { status } = await this.notificationClient.call(
-        'expireInvitationNotifications',
-        { notifications },
-      );
-
-      if (!status) {
+      if (
+        invitation.responseNextAttemptAt &&
+        invitation.responseNextAttemptAt > now
+      ) {
         throw new RpcException({
           code: RpcStatus.UNAVAILABLE,
-          details: 'Не удалось обновить уведомления истёкших приглашений',
+          details: 'Принятие приглашения ещё обрабатывается',
         });
       }
-    }
-
-    // Коммитим статус только после подтверждения уведомлений и realtime-публикаций.
-    await tx.invitation.updateMany({
-      where: {
-        id: { in: invitations.map(({ id }) => id) },
-        status: InvitationStatus.PENDING,
-        acceptanceId: null,
-        expiresAt: { lte: new Date() },
-      },
-      data: { status: InvitationStatus.EXPIRED },
+      // Тот же ключ нужен на случай, если вступление прошло, а ответ потерялся.
+      const acceptanceId = invitation.acceptanceId ?? randomUUID();
+      const responseNextAttemptAt = new Date(
+        now.getTime() + ACCEPTANCE_LEASE_MS,
+      );
+      await tx.invitation.update({
+        where: { id: invitationId },
+        data: { acceptanceId, responseNextAttemptAt },
+      });
+      return {
+        id: invitationId,
+        guildId: invitation.guildId,
+        userId,
+        acceptanceId,
+        responseNextAttemptAt,
+      };
     });
   }
 
-  private async _updateInvitationNotification(invitation: InvitationModel) {
-    if (!invitation.notificationId) return;
-
-    const [payload] = await this._enrichInvitationsWithUsers([invitation]);
-    const { guild } = await this.guildClient
-      .callWithDeadline('getGuildById', { guildId: invitation.guildId })
-      .catch((error: unknown) => {
-        if (getRpcError(error)?.code === RpcStatus.NOT_FOUND) {
-          return { guild: undefined };
-        }
-        throw error;
-      });
-    const guildName = guild?.name ? ` - ${guild.name}` : '';
-    const message =
-      invitation.status === InvitationStatus.ACCEPTED
-        ? `Вы приняли приглашение от пользователя ${payload.senderInfo?.username} на сервер${guildName}`
-        : `Вы отклонили приглашение пользователя ${payload.senderInfo?.username} на сервер${guildName}`;
-
-    await this.notificationClient.callWithDeadline(
-      'updateNotificationPayload',
-      {
-        notificationId: invitation.notificationId,
-        notificationPayload: JSON.stringify({ message, payload }),
-      },
-    );
-  }
-
-  private _mapInvitation(invitation: InvitationModel): Invitation {
-    return {
-      receiverInfo: undefined,
-      senderInfo: undefined,
-      id: invitation.id,
-      guildId: invitation.guildId,
-      senderId: invitation.senderId,
-      receiverId: invitation.receiverId,
-      invitedRole: invitation.invitedRole,
-      status: GRPC_INVITATION_STATUS[invitation.status],
-      expiresAt: invitation.expiresAt.toISOString(),
-      createdAt: invitation.createdAt.toISOString(),
+  private async joinGuild({
+    id,
+    guildId,
+    userId,
+    acceptanceId,
+    responseNextAttemptAt,
+  }: AcceptanceClaim) {
+    const where = {
+      id,
+      acceptanceId,
+      responseNextAttemptAt,
+      status: InvitationStatus.PENDING,
     };
-  }
-
-  private async _createPendingInvitation(
-    data: Prisma.InvitationCreateInput,
-  ): Promise<InvitationModel> {
-    const maxAttempts = 3;
-
-    for (let attempt = 1; ; attempt += 1) {
-      try {
-        return await this.prisma.$transaction(
-          async (tx) => {
-            const existingInvitation = await tx.invitation.findFirst({
-              where: {
-                receiverId: data.receiverId,
-                guildId: data.guildId,
-                status: InvitationStatus.PENDING,
-                OR: [
-                  { acceptanceId: { not: null } },
-                  { expiresAt: { gt: new Date() } },
-                ],
-              },
-            });
-
-            if (existingInvitation) {
-              throw new RpcException({
-                code: RpcStatus.ALREADY_EXISTS,
-                details:
-                  'Пользователю уже отправлено действующее приглашение на этот сервер',
-              });
-            }
-
-            return tx.invitation.create({ data });
+    try {
+      await this.guildClient.joinFromInvitation(
+        { guildId, userId },
+        acceptanceId,
+      );
+    } catch (error) {
+      const code = getRpcError(error)?.code;
+      const rejected =
+        code === RpcStatus.NOT_FOUND || code === RpcStatus.PERMISSION_DENIED;
+      await this.prisma.invitation
+        .updateMany({
+          where,
+          data: {
+            acceptanceId: rejected ? null : acceptanceId,
+            responseNextAttemptAt: null,
           },
-          { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+        })
+        .catch((cleanupError: unknown) =>
+          this.logger.error(
+            'Не удалось освободить попытку принятия приглашения',
+            cleanupError,
+          ),
         );
-      } catch (error: unknown) {
-        // При параллельных запросах повторяем проверку на новом снимке БД.
-        if (
-          error instanceof Prisma.PrismaClientKnownRequestError &&
-          error.code === 'P2034' &&
-          attempt < maxAttempts
-        ) {
-          continue;
-        }
-
-        throw error;
-      }
+      throw error;
     }
-  }
 
-  private async _enrichInvitationsWithUsers(
-    invitations: readonly InvitationModel[],
-  ): Promise<Invitation[]> {
-    if (invitations.length === 0) return [];
-
-    const userIds = new Set(
-      invitations.flatMap(({ receiverId, senderId }) => [receiverId, senderId]),
-    );
-    const { users } = await this.userClient.callWithDeadline(
-      'getRangeUsersById',
-      {
-        usersId: [...userIds],
+    const { count } = await this.prisma.invitation.updateMany({
+      where,
+      data: {
+        status: InvitationStatus.ACCEPTED,
+        acceptanceId: null,
+        responseNextAttemptAt: new Date(),
       },
-    );
-    const usersById = new Map(users.map((user) => [user.id, user]));
-
-    return invitations.map((invitation) => ({
-      ...this._mapInvitation(invitation),
-      receiverInfo: usersById.get(invitation.receiverId),
-      senderInfo: usersById.get(invitation.senderId),
-    }));
+    });
+    if (count === 0) {
+      throw new RpcException({
+        code: RpcStatus.UNAVAILABLE,
+        details:
+          'Состояние приглашения изменилось. Обновите список приглашений',
+      });
+    }
   }
 }

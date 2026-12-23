@@ -1,6 +1,5 @@
 import { Metadata, type CallOptions } from '@grpc/grpc-js';
 import type { ClientGrpc } from '@nestjs/microservices';
-import { AbstractGrpcClient } from '@voice-chat/common';
 import { lastValueFrom, type Observable } from 'rxjs';
 
 const RESPONSE_RPC_TIMEOUT_MS = 5_000;
@@ -15,19 +14,15 @@ type ServiceWithCallOptions<T extends UnaryService<T>> = {
   ) => Observable<ResponseOf<ReturnType<T[K]>>>;
 };
 
-export abstract class DeadlineGrpcClient<
-  T extends UnaryService<T>,
-> extends AbstractGrpcClient<T> {
+export abstract class DeadlineGrpcClient<T extends UnaryService<T>> {
   private serviceWithOptions?: ServiceWithCallOptions<T>;
 
   protected constructor(
     private readonly grpc: ClientGrpc,
     private readonly grpcServiceName: string,
-  ) {
-    super(grpc, grpcServiceName);
-  }
+  ) {}
 
-  callWithDeadline<K extends keyof T>(
+  call<K extends keyof T>(
     method: K,
     payload: Parameters<T[K]>[0],
     metadata = new Metadata(),

@@ -1,15 +1,15 @@
 import { Module } from '@nestjs/common';
 import { InvitationService } from './invitation.service';
 import { InvitationController } from './invitation.controller';
-import { InvitationExpirationWorker } from './invitation-expiration.worker';
-import { InvitationResponseWorker } from './invitation-response.worker';
+import { InvitationNotificationService } from './invitation-notification.service';
+import { InvitationWorker } from './invitation.worker';
 
 @Module({
   controllers: [InvitationController],
   providers: [
     InvitationService,
-    InvitationExpirationWorker,
-    InvitationResponseWorker,
+    InvitationNotificationService,
+    InvitationWorker,
   ],
 })
 export class InvitationModule {}
